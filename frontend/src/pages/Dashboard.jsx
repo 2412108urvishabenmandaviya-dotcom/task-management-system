@@ -4,24 +4,16 @@ import api from "../api.js";
 import TaskForm from "../components/TaskForm.jsx";
 import TaskCard from "../components/TaskCard.jsx";
 
+const COLUMNS = ["Pending", "In Progress", "Completed"];
+
 export default function Dashboard() {
   const navigate = useNavigate();
   const user = JSON.parse(localStorage.getItem("user") || "{}");
 
   const [tasks, setTasks] = useState([]);
-  const [summary, setSummary] = useState({
-    total: 0,
-    pending: 0,
-    inProgress: 0,
-    completed: 0,
-  });
-  const [filters, setFilters] = useState({
-    search: "",
-    status: "",
-    priority: "",
-    sort: "",
-  });
+  const [filters, setFilters] = useState({ search: "", priority: "", sort: "" });
   const [editingTask, setEditingTask] = useState(null);
+  const [showForm, setShowForm] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
@@ -31,27 +23,10 @@ export default function Dashboard() {
   };
 
   const loadTasks = async () => {
-    setLoading(true);
     setError("");
     try {
-      const params = {};
-      Object.keys(filters).forEach((key) => {
-        if (filters[key]) params[key] = filters[key];
-      });
-
-      const [listRes, allRes] = await Promise.all([
-        api.get("/tasks", { params }),
-        api.get("/tasks"),
-      ]);
-
-      setTasks(listRes.data);
-      const all = allRes.data;
-      setSummary({
-        total: all.length,
-        pending: all.filter((t) => t.status === "Pending").length,
-        inProgress: all.filter((t) => t.status === "In Progress").length,
-        completed: all.filter((t) => t.status === "Completed").length,
-      });
+      const { data } = await api.get("/tasks");
+      setTasks(data);
     } catch (err) {
       if (err.response?.status === 401) {
         logout();
@@ -65,16 +40,17 @@ export default function Dashboard() {
 
   useEffect(() => {
     loadTasks();
-  }, [filters]);
+  }, []);
 
   const handleSave = async (data) => {
     try {
       if (editingTask) {
         await api.put(`/tasks/${editingTask._id}`, data);
-        setEditingTask(null);
       } else {
         await api.post("/tasks", data);
       }
+      setEditingTask(null);
+      setShowForm(false);
       loadTasks();
     } catch (err) {
       setError(err.response?.data?.message || "Failed to save task");
@@ -103,53 +79,87 @@ export default function Dashboard() {
   const handleFilterChange = (e) =>
     setFilters({ ...filters, [e.target.name]: e.target.value });
 
+  const count = (status) => tasks.filter((t) => t.status === status).length;
+  const completed = count("Completed");
+  const percent = tasks.length ? Math.round((completed / tasks.length) * 100) : 0;
+
+  const visibleTasks = tasks
+    .filter((t) => t.title.toLowerCase().includes(filters.search.toLowerCase()))
+    .filter((t) => !filters.priority || t.priority === filters.priority)
+    .sort((a, b) =>
+      filters.sort === "dueDate"
+        ? new Date(a.dueDate || 8.64e15) - new Date(b.dueDate || 8.64e15)
+        : 0
+    );
+
   return (
     <div className="container">
-      <div className="topbar">
-        <h2>Welcome, {user.name}</h2>
-        <button className="danger" onClick={logout}>
-          Logout
-        </button>
+      <div className="hero">
+        <div>
+          <h1>Hello, {user.name}</h1>
+          <p>
+            You have completed {completed} of {tasks.length} tasks.
+          </p>
+        </div>
+        <div className="hero-actions">
+          <button
+            className="btn-light"
+            onClick={() => {
+              setEditingTask(null);
+              setShowForm(!showForm);
+            }}
+          >
+            + New Task
+          </button>
+          <button className="btn-ghost" onClick={logout}>
+            Logout
+          </button>
+        </div>
+        <div className="hero-bar">
+          <div className="hero-fill" style={{ width: `${percent}%` }} />
+        </div>
+        <span className="hero-percent">{percent}% done</span>
       </div>
 
-      <div className="summary">
-        <div className="summary-box">
-          <h3>{summary.total}</h3>
+      <div className="tiles">
+        <div className="tile t-total">
+          <h3>{tasks.length}</h3>
           <p>Total</p>
         </div>
-        <div className="summary-box">
-          <h3>{summary.pending}</h3>
+        <div className="tile t-pending">
+          <h3>{count("Pending")}</h3>
           <p>Pending</p>
         </div>
-        <div className="summary-box">
-          <h3>{summary.inProgress}</h3>
+        <div className="tile t-progress">
+          <h3>{count("In Progress")}</h3>
           <p>In Progress</p>
         </div>
-        <div className="summary-box">
-          <h3>{summary.completed}</h3>
+        <div className="tile t-done">
+          <h3>{completed}</h3>
           <p>Completed</p>
         </div>
       </div>
 
-      <TaskForm
-        onSave={handleSave}
-        editingTask={editingTask}
-        onCancel={() => setEditingTask(null)}
-      />
+      {error && <p className="error">{error}</p>}
 
-      <div className="filters">
+      {(showForm || editingTask) && (
+        <TaskForm
+          onSave={handleSave}
+          editingTask={editingTask}
+          onCancel={() => {
+            setEditingTask(null);
+            setShowForm(false);
+          }}
+        />
+      )}
+
+      <div className="toolbar">
         <input
           name="search"
-          placeholder="Search by title"
+          placeholder="Search tasks..."
           value={filters.search}
           onChange={handleFilterChange}
         />
-        <select name="status" value={filters.status} onChange={handleFilterChange}>
-          <option value="">All Status</option>
-          <option>Pending</option>
-          <option>In Progress</option>
-          <option>Completed</option>
-        </select>
         <select
           name="priority"
           value={filters.priority}
@@ -166,19 +176,36 @@ export default function Dashboard() {
         </select>
       </div>
 
-      {error && <p className="error">{error}</p>}
       {loading && <p>Loading tasks...</p>}
-      {!loading && tasks.length === 0 && <p>No tasks found.</p>}
 
-      {tasks.map((task) => (
-        <TaskCard
-          key={task._id}
-          task={task}
-          onEdit={setEditingTask}
-          onDelete={handleDelete}
-          onStatusChange={handleStatusChange}
-        />
-      ))}
+      <div className="board">
+        {COLUMNS.map((status) => {
+          const columnTasks = visibleTasks.filter((t) => t.status === status);
+          return (
+            <div className="column" key={status}>
+              <div className="column-head">
+                <h3>{status}</h3>
+                <span className="badge">{columnTasks.length}</span>
+              </div>
+              {columnTasks.length === 0 && (
+                <p className="column-empty">No tasks here</p>
+              )}
+              {columnTasks.map((task) => (
+                <TaskCard
+                  key={task._id}
+                  task={task}
+                  onEdit={(t) => {
+                    setEditingTask(t);
+                    window.scrollTo({ top: 0, behavior: "smooth" });
+                  }}
+                  onDelete={handleDelete}
+                  onStatusChange={handleStatusChange}
+                />
+              ))}
+            </div>
+          );
+        })}
+      </div>
     </div>
   );
 }
